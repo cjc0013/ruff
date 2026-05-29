@@ -186,6 +186,9 @@ fn render_markdown(docstring: &str) -> String {
     // break out of it, even if they're writing python documentation about markdown
     // code fences and are showing off how you can use more than 3 backticks.
     const FENCE: &str = "```````````";
+
+    let docstring = rest::Formatter::new(docstring).render_field_lists();
+
     // TODO: there is a convention that `singletick` is for items that can
     // be looked up in-scope while ``multitick`` is for opaque inline code.
     // While rendering this we should make note of all the `singletick` locations
@@ -1966,12 +1969,172 @@ mod tests {
         assert_snapshot!(docstring.render_markdown(), @"
         This is a function description.<HB>
         <HB>
-        :param str param1: The first parameter description<HB>
-        :param int param2: The second parameter description<HB>
+        ## Parameters<HB>
+        `param1` (`str`): The first parameter description<HB>
+        `param2` (`int`): The second parameter description<HB>
         &nbsp;&nbsp;&nbsp;&nbsp;This is a continuation of param2 description.<HB>
-        :param param3: A parameter without type annotation<HB>
-        :returns: The return value description<HB>
-        :rtype: str
+        `param3`: A parameter without type annotation<HB>
+        <HB>
+        ## Returns<HB>
+        (`str`): The return value description
+        ");
+    }
+
+    #[test]
+    fn rest_field_lists_render_as_markdown_sections() {
+        let _snap = bind_docstring_snapshot_filters();
+        let docstring = "\
+This is a function description.
+
+:param str param1: The first parameter description
+:param param2: The second parameter description
+:type param2: int
+:returns baz: The return value description
+:rtype: str";
+
+        assert_snapshot!(rest::Formatter::new(docstring).render_field_lists(), @"
+        This is a function description.
+
+        ## Parameters
+        `param1` (`str`): The first parameter description
+        `param2` (`int`): The second parameter description
+
+        ## Returns
+        `baz` (`str`): The return value description
+        ");
+
+        assert_snapshot!(Docstring::new(docstring.to_string()).render_markdown(), @"
+        This is a function description.<HB>
+        <HB>
+        ## Parameters<HB>
+        `param1` (`str`): The first parameter description<HB>
+        `param2` (`int`): The second parameter description<HB>
+        <HB>
+        ## Returns<HB>
+        `baz` (`str`): The return value description
+        ");
+    }
+
+    #[test]
+    fn rest_field_lists_render_parameter_aliases_as_markdown() {
+        let docstring = "\
+:parameter first: The first parameter.
+:arg second: The second parameter.
+:argument third: The third parameter.
+:key fourth: The fourth parameter.
+:keyword fifth: The fifth parameter.";
+
+        assert_snapshot!(rest::Formatter::new(docstring).render_field_lists(), @"
+        ## Parameters
+        `first`: The first parameter.
+        `second`: The second parameter.
+        `third`: The third parameter.
+        `fourth`: The fourth parameter.
+        `fifth`: The fifth parameter.
+        ");
+    }
+
+    #[test]
+    fn rest_field_lists_ignore_parameters_without_names_after_normalization() {
+        let docstring = "\
+:param **: Missing a parameter name.
+:type **: str";
+
+        assert_snapshot!(rest::Formatter::new(docstring).render_field_lists(), @"
+        :param **: Missing a parameter name.
+        :type **: str
+        ");
+
+        assert!(
+            Docstring::new(docstring.to_string())
+                .parameter_documentation()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rest_field_lists_render_raises_as_markdown_sections() {
+        let _snap = bind_docstring_snapshot_filters();
+        let docstring = "\
+Checks a value.
+
+:raises ValueError: If the value is invalid.
+    Validation happens before any work starts.
+:exception RuntimeError: If the system is unavailable.
+:except OSError: If the file cannot be read.
+:raise: If validation fails without a concrete type.";
+
+        assert_snapshot!(rest::Formatter::new(docstring).render_field_lists(), @"
+        Checks a value.
+
+        ## Raises
+        `ValueError`: If the value is invalid.
+            Validation happens before any work starts.
+        `RuntimeError`: If the system is unavailable.
+        `OSError`: If the file cannot be read.
+        If validation fails without a concrete type.
+        ");
+
+        assert_snapshot!(Docstring::new(docstring.to_string()).render_markdown(), @"
+        Checks a value.<HB>
+        <HB>
+        ## Raises<HB>
+        `ValueError`: If the value is invalid.<HB>
+        &nbsp;&nbsp;&nbsp;&nbsp;Validation happens before any work starts.<HB>
+        `RuntimeError`: If the system is unavailable.<HB>
+        `OSError`: If the file cannot be read.<HB>
+        If validation fails without a concrete type.
+        ");
+    }
+
+    #[test]
+    fn rest_field_lists_in_markdown_fences_are_preserved() {
+        let _snap = bind_docstring_snapshot_filters();
+        let docstring = r#"
+        Example input:
+
+        ```text
+        :param foo: This is sample input
+        :returns bar: This is sample output
+        ```
+
+        :param real: Real parameter
+        "#;
+
+        assert_snapshot!(Docstring::new(docstring.to_string()).render_markdown(), @"
+        Example input:<HB>
+        <HB>
+        ```text
+        :param foo: This is sample input
+        :returns bar: This is sample output
+        ```<HB>
+        <HB>
+        ## Parameters<HB>
+        `real`: Real parameter
+        ");
+    }
+
+    #[test]
+    fn rest_field_lists_in_doctests_are_preserved() {
+        let _snap = bind_docstring_snapshot_filters();
+        let docstring = r#"
+        Example output:
+
+        >>> print("field list")
+        :param foo: This is sample output
+
+        :param real: Real parameter
+        "#;
+
+        assert_snapshot!(Docstring::new(docstring.to_string()).render_markdown(), @"
+        Example output:<HB>
+        <HB>
+        ```````````python
+        >>> print(\"field list\")
+        :param foo: This is sample output
+        ```````````<HB>
+        ## Parameters<HB>
+        `real`: Real parameter
         ");
     }
 
@@ -2114,8 +2277,9 @@ mod tests {
         Args:<HB>
         &nbsp;&nbsp;&nbsp;&nbsp;param1 (str): Google-style parameter<HB>
         <HB>
-        :param int param2: reST-style parameter<HB>
-        :param param3: Another reST-style parameter<HB>
+        ## Parameters<HB>
+        `param2` (`int`): reST-style parameter<HB>
+        `param3`: Another reST-style parameter<HB>
         <HB>
         Parameters<HB>
         ----------<HB>
